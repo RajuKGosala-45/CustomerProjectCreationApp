@@ -1485,7 +1485,7 @@ export const sapProjectIntegration = {
 		const query = new URLSearchParams({ $filter: "EngagementProjectResourceType eq '0EXP'", $format: 'json', $top: '1000' })
 		return normalizeODataCollection(await fetchJson(`${PROJECT_DEMAND_ROLES_URL}?${query.toString()}`))
 	},
-
+//  BILLING DUE DATES -- added line -----//
 	async getProjectBillingSalesOrders(projectId) {
 		const salesOrders = (await this.getCustomerProjectSalesOrders()).filter(item =>
 			String(item.CustomerProject || item.ProjectID || item.Project || '') === String(projectId),
@@ -1519,6 +1519,89 @@ export const sapProjectIntegration = {
 			...plan,
 		}
 		return postToOData(target, payload)
+	},
+// BILLING DUE DATES -- modified set of lines to add batch creation of billing plan items -----//
+	async createCustomerProjectBillingPlanItemsBatch(items) {
+		if (!Array.isArray(items) || !items.length) return []
+		const csrf = await getCsrfToken(getCsrfEndpoint(CUSTOMER_PROJECT_BILLING_PLAN_ITEM_URL))
+		const batchUrl = new URL('$batch', CUSTOMER_PROJECT_SALES_ORDER_URL).toString()
+		const entitySet = new URL(CUSTOMER_PROJECT_BILLING_PLAN_ITEM_URL).pathname.split('/').filter(Boolean).pop()
+		const batchBoundary = `batch_billing_${Date.now()}_${Math.random().toString(16).slice(2)}`
+		const body = items.map((item, index) => {
+			const changeBoundary = `changeset_billing_${index + 1}_${Math.random().toString(16).slice(2)}`
+			return [
+				`--${batchBoundary}`,
+				`Content-Type: multipart/mixed; boundary=${changeBoundary}`,
+				'',
+				`--${changeBoundary}`,
+				'Content-Type: application/http',
+				'Content-Transfer-Encoding: binary',
+				`Content-ID: ${index + 1}`,
+				'',
+				`POST ${entitySet} HTTP/1.1`,
+				'Content-Type: application/json',
+				'Accept: application/json',
+				'',
+				JSON.stringify(item),
+				`--${changeBoundary}--`,
+				'',
+			].join('\r\n')
+		}).join('') + `--${batchBoundary}--\r\n`
+		const timeout = createTimeoutController(SAP_TIMEOUT_MS * 3)
+		try {
+			const response = await fetch(batchUrl, {
+				method: 'POST',
+				headers: buildHeaders({ 'Content-Type': `multipart/mixed; boundary=${batchBoundary}`, Accept: 'multipart/mixed', 'x-csrf-token': csrf.token, Cookie: csrf.cookie }),
+				body,
+				signal: timeout.signal,
+			})
+			const responseBody = await response.text()
+			if (!response.ok) throw makeSapError({ method: 'POST', url: batchUrl, status: response.status, details: responseBody.slice(0, 2000), message: `SAP billing plan batch request failed (${response.status}).` })
+			const results = items.map(() => ({ status: 'unknown', reason: 'SAP response did not include this billing due date; verify in SAP before retrying.', rawStatus: 0 }))
+			const parts = responseBody.split(/(?=Content-Type:\s*application\/http\b)/i).filter(part => /^Content-Type:\s*application\/http\b/i.test(part.trimStart()))
+			let responseOrder = 0
+			for (const part of parts) {
+				const contentId = part.match(/Content-ID:\s*["']?(\d+)["']?/i)?.[1]
+				const index = contentId ? Number(contentId) - 1 : responseOrder
+				responseOrder += 1
+				if (!Number.isInteger(index) || index < 0 || index >= results.length) continue
+				const httpStatus = part.match(/HTTP\/1\.[01]\s+(\d{3})\s*([^\r\n]*)/i)
+				const code = httpStatus ? Number(httpStatus[1]) : 0
+				let reason = httpStatus?.[2]?.trim() || ''
+				const jsonStart = part.indexOf('{')
+				if (jsonStart >= 0) {
+					let depth = 0; let quoted = false; let escaped = false; let jsonEnd = -1
+					for (let cursor = jsonStart; cursor < part.length; cursor += 1) {
+						const char = part[cursor]
+						if (quoted) { if (escaped) escaped = false; else if (char === '\\') escaped = true; else if (char === '"') quoted = false; continue }
+						if (char === '"') quoted = true
+						else if (char === '{') depth += 1
+						else if (char === '}' && --depth === 0) { jsonEnd = cursor + 1; break }
+					}
+					if (jsonEnd > jsonStart) {
+						try {
+							const data = JSON.parse(part.slice(jsonStart, jsonEnd))
+							const message = data?.error?.message
+							reason = typeof message === 'string' ? message : message?.value || data?.message || reason
+						} catch { /* Retain the HTTP reason when SAP returns non-JSON content. */ }
+					}
+				}
+				if (!reason && code >= 400) reason = part.match(/<message[^>]*>([\s\S]*?)<\/message>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || ''
+				results[index] = {
+					status: code >= 200 && code < 300 ? 'success' : code ? 'failed' : 'unknown',
+					reason: code >= 200 && code < 300 ? '' : reason || (code ? `SAP rejected the billing due date (${code}).` : 'SAP response did not include this billing due date; verify in SAP before retrying.'),
+					rawStatus: code,
+				}
+			}
+			return results
+		} catch (error) {
+			if (error?.name === 'AbortError') {
+				const timeoutError = new Error('SAP billing plan batch timed out. The final outcome may be unknown; verify in SAP before retrying.')
+				timeoutError.code = 'sap-timeout'
+				throw timeoutError
+			}
+			throw error
+		} finally { timeout.clear() }
 	},
 
 	async updateCustomerProjectBillingPlanItem({ projectId, salesOrderItem, billingPlanItem, plan }) {
@@ -1554,7 +1637,7 @@ export const sapProjectIntegration = {
 			raw: payload,
 		}
 	},
-
+// WORK PACKAGE BULK SUBMISSION -- added line -----//
 	async createWorkPackagesBatch(workPackages) {
 		if (!Array.isArray(workPackages) || !workPackages.length) return []
 		const csrfEndpoint = getCsrfEndpoint(WORK_PACKAGE_SET_URL)
@@ -1699,7 +1782,7 @@ export const sapProjectIntegration = {
 		const payload = await postToOData(DEMAND_SET_URL, demandPayload)
 		return { raw: payload }
 	},
-
+// DEMAND BULK SUBMISSION -- added line -----//
 	async createDemandsBatch(demands) {
 		if (!Array.isArray(demands) || !demands.length) return []
 		const csrf = await getCsrfToken(getCsrfEndpoint(DEMAND_SET_URL))

@@ -287,6 +287,10 @@ export type CreateBillingPlanRequest = {
 	billingPlanServiceEndDate?: string
 }
 
+export type CreateBillingPlansBatchResponse = {
+	results: Array<{ status: 'success' | 'failed' | 'unknown' | 'notAttempted'; reason: string; rawStatus?: number }>
+}
+
 export type BillingContract = {
 	id: string
 	salesOrderId: string
@@ -388,6 +392,11 @@ export const projectService = {
 			method: 'POST',
 			body: JSON.stringify(payload),
 		}),
+	createBillingPlansBatch: (payload: { projectId: string; plans: CreateBillingPlanRequest[] }) =>
+		request<CreateBillingPlansBatchResponse>('/api/billing-plans/batch', {
+			method: 'POST',
+			body: JSON.stringify(payload),
+		}),
 	updateBillingPlanItem: (payload: { projectId: string; salesOrderItem: string; billingPlanItem?: string; sapPlanUri?: string; billingPlanBillingDate: string; transactionCurrency: string; billingPlanItemDescription: string; billingPlanAmount: string; billingPlanServiceStartDate?: string; billingPlanServiceEndDate?: string }) =>
 		request<{ status: 'success'; message: string }>('/api/billing-plans', { method: 'PATCH', body: JSON.stringify(payload) }),
 	deleteBillingItem: (projectId: string, salesOrderItem: string) =>
@@ -407,11 +416,13 @@ export const projectService = {
 			method: 'POST',
 			body: JSON.stringify(payload),
 		}),
+// WORK PACKAGE BULK SUBMISSION -- added line -----//
 	createWorkPackagesBatch: (payload: { projectId: string; workPackages: Array<Omit<CreateWorkPackageRequest, 'projectId'>> }) =>
 		request<CreateWorkPackagesBatchResponse>('/api/work-packages/batch', {
 			method: 'POST',
 			body: JSON.stringify(payload),
 		}),
+// DEMAND BULK UPLOAD -- added line
 	createDemandsBatch: (payload: { projectId: string; demands: Array<Omit<CreateDemandRequest, 'projectId' | 'workPackageId' | 'workPackageName' | 'workPackageType'> & { workPackageId: string; workPackageName: string; workPackageType?: string }> }) =>
 		request<CreateDemandsBatchResponse>('/api/demands/batch', {
 			method: 'POST',

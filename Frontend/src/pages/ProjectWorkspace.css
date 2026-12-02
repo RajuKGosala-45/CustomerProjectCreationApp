@@ -1025,6 +1025,7 @@ body:has(.workspace-billing-item-detail-mode) .global-page-header { display: non
 .billing-status.completed { color: #07833b; }
 .billing-status.open { color: #b56600; }
 .billing-status.in-progress { color: #0a6ed1; }
+.billing-status.failed { color: #b42318; }
 .billing-bulk-heading { margin-bottom: 16px; padding: 14px; border: 1px solid #d8dee8; background: #f6f7f8; }
 .billing-bulk-heading strong,
 .billing-bulk-heading span { display: block; }

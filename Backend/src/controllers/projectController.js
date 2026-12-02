@@ -16,6 +16,7 @@ import {
 	deleteDemands,
 	updateDemand,
 	createBillingPlan,
+	createBillingPlansBatch,
 	updateBillingPlanItem,
 	deleteProjectBillingItem,
 	getProjectBilling,
@@ -303,6 +304,8 @@ export async function createProjectWorkPackage(request, response, send) {
 	}
 }
 
+// WORK PACKAGE BULK SUBMISSION -- added line -----//
+
 export async function createProjectWorkPackagesBatch(request, response, send) {
 	try {
 		const payload = await readJsonBody(request)
@@ -365,6 +368,7 @@ export async function createWorkPackageDemand(request, response, send) {
 	}
 }
 
+// DEMAND BULK UPLOAD -- added line
 export async function createWorkPackageDemandsBatch(request, response, send) {
 	try {
 		const payload = await readJsonBody(request)
@@ -521,6 +525,22 @@ export async function createProjectBillingPlan(request, response, send) {
 	}
 }
 
+export async function createProjectBillingPlansBatch(request, response, send) {
+	try {
+		const payload = await readJsonBody(request)
+		const plans = payload?.plans
+		if (!String(payload?.projectId || '').trim() || !Array.isArray(plans) || !plans.length) {
+			return send(response, 400, { message: 'Project ID and billing plan rows are required.' })
+		}
+		if (plans.length > 2000) return send(response, 400, { message: 'Upload up to 2,000 billing due dates at a time.' })
+		return send(response, 200, { results: await createBillingPlansBatch(payload) })
+	} catch (error) {
+		logDetailedError('Billing plan batch creation failed', error)
+		const invalidRequest = error?.code === 'invalid-json' || /^Row \d+:/.test(error?.message || '') || /project id and billing plan rows are required|upload up to 2,000 billing due dates/i.test(error?.message || '')
+		return send(response, invalidRequest ? 400 : 502, { message: error?.message || 'Unable to submit the billing plan batch to SAP.', outcome: error?.code === 'sap-timeout' ? 'unknown' : 'failed' })
+	}
+}
+
 export async function updateProjectBillingPlan(request, response, send) {
 	try {
 		const payload = await readJsonBody(request)
@@ -540,6 +560,7 @@ export async function deleteProjectBillingItemRequest(request, response, send, p
 	}
 }
 
+// BILLING DUE DATE / PLAN CREATION -- added line -----//
 export async function getProjectBillingDetails(requestUrl, response, send) {
 	try {
 		return send(response, 200, await getProjectBilling(requestUrl.searchParams.get('projectId') || ''))
