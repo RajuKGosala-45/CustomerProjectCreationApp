@@ -1254,6 +1254,34 @@ body:has(.billing-category-select[data-editing="true"]) .sap-row-selector { visi
 .billing-contract-section.editing-due-dates .data-table tbody tr:not(:has(.sap-empty-row-cell)) td:last-child { position: relative; padding-right: 30px; cursor: pointer; }
 .billing-contract-section.editing-due-dates .data-table tbody tr:not(:has(.sap-empty-row-cell)) td:last-child::after { content: "×"; position: absolute; right: 8px; top: 50%; display: grid; width: 18px; height: 18px; place-items: center; border-radius: 50%; color: #bb0000; font-size: 17px; line-height: 1; transform: translateY(-50%); }
 .billing-contract-section.editing-due-dates .data-table tbody tr:not(:has(.sap-empty-row-cell)) td:last-child:hover::after { background: #fdeaea; }
+/* [BULK-RESULTS] START results-view-styles */
+.bulk-due-results-modal { width: min(1120px, calc(100vw - 40px)); }
+.bulk-due-result-counts { display: grid; grid-template-columns: repeat(5, minmax(100px, 1fr)); gap: 10px; padding: 14px 20px 10px; }
+.bulk-due-result-count { display: flex; min-height: 58px; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 12px; border: 1px solid #d7e3f2; border-radius: 8px; background: #f8fbff; color: #29456a; }
+.bulk-due-result-count strong { font-size: 20px; line-height: 1; }
+.bulk-due-result-count span { color: #647995; font-size: 11px; }
+.bulk-due-result-count.success { border-color: #b8dfc5; background: #f1faf4; color: #16823b; }
+.bulk-due-result-count.failed { border-color: #f0c5c5; background: #fff5f5; color: #bd2929; }
+.bulk-due-result-count.unknown { border-color: #ead4a9; background: #fffaf0; color: #946000; }
+.bulk-due-result-count.not-attempted { border-color: #d7deea; background: #f5f7fb; }
+.bulk-due-result-count.total { border-color: #b9d8f4; background: #f1f8ff; color: #0865b8; }
+.bulk-due-result-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px 12px; }
+.bulk-due-result-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.bulk-due-result-filters button { min-height: 29px; padding: 0 10px; border: 1px solid #c8d7e8; border-radius: 6px; background: #fff; color: #385371; cursor: pointer; font-size: 11px; }
+.bulk-due-result-filters button.active { border-color: #0a6ed1; background: #edf6ff; color: #0865b8; font-weight: 700; }
+.bulk-due-results-table { flex: 1; min-height: 0; max-height: none; margin: 0 20px 12px; }
+.bulk-due-results-table table { min-width: 720px; }
+.bulk-due-result-status { font-weight: 700; white-space: nowrap; }
+.bulk-due-result-status.success { color: #16823b; }
+.bulk-due-result-status.failed { color: #bd2929; }
+.bulk-due-result-status.unknown { color: #946000; }
+.bulk-due-result-status.not-attempted { color: #607397; }
+@media (max-width: 700px) {
+  .bulk-due-result-counts { grid-template-columns: repeat(2, minmax(100px, 1fr)); padding: 12px; }
+  .bulk-due-result-toolbar { align-items: flex-start; flex-direction: column; padding: 8px 12px 12px; }
+  .bulk-due-results-table { margin-right: 12px; margin-left: 12px; }
+}
+/* [BULK-RESULTS] END results-view-styles */
 .billing-table-actions { gap: 7px; }
 .billing-general-section { margin: 0 0 8px; overflow: hidden; border: 1px solid #d6e1ee; border-radius: 12px; background: #fff; }
 .billing-item-detail-page { display: grid; gap: 16px; }

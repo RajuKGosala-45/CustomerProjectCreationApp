@@ -1802,6 +1802,10 @@ function BillingItemDetails({ projectId, contract, index, projectCurrency, editi
 // ADDED BILLING DUE DATE FUNCTIONS START// CHANGE-1
 type BulkDueDateBatch = { batch: number; drafts: Record<string, DueDateDraft[]> }
 type BulkDueDateRow = { excelRow: number; contractId: string; contractLabel: string; draft: DueDateDraft | null; error: string }
+// [BULK-RESULTS] START results-types
+type BulkDueDateStatus = 'Success' | 'Failed' | 'Unknown' | 'Not attempted'
+type BulkDueDateResult = { excelRow: number; contractLine: string; contractType: string; dueDate: string; usage: string; amount: string; currency: string; status: BulkDueDateStatus; message: string; workPackageId: string; workPackageName: string; note: string; serviceStart: string; serviceEnd: string }
+// [BULK-RESULTS] END results-types
 const dueDateHeaderKey = (header: unknown) => String(header ?? '').toLowerCase().replace(/[^a-z]/g, '')
 const dueDateBillingTypeOf = (contractType: string): DueDateDraft['billingType'] => { const text = contractType.toLowerCase(); return text.includes('time') || text.includes('t&m') || text.includes('expense') ? 'timeAndMaterials' : text.includes('period') ? 'periodic' : text.includes('usage') ? 'usageBased' : 'fixed' }
 const dueDateAllowedUsage: Record<DueDateDraft['billingType'], string[]> = { fixed: ['', '4'], timeAndMaterials: ['', '1', '4'], periodic: ['', '3'], usageBased: [''] }
@@ -1841,6 +1845,23 @@ function BillingDueDates({ projectId, projectCurrency, active, editing }: { proj
   const [incoming, setIncoming] = useState<BulkDueDateBatch | null>(null)
   useEffect(() => { if (incoming) setIncoming(null) }, [incoming])
 // END
+  // [BULK-RESULTS] START parent-results-state
+  const [bulkResults, setBulkResults] = useState<BulkDueDateResult[]>([])
+  const [bulkResultsOpen, setBulkResultsOpen] = useState(false)
+  const [bulkResultFilter, setBulkResultFilter] = useState<BulkDueDateStatus | 'All'>('All')
+  const [bulkResultsError, setBulkResultsError] = useState('')
+  useEffect(() => {
+    const resetBulkResults = () => { setBulkResults([]); setBulkResultsOpen(false); setBulkResultFilter('All'); setBulkResultsError('') }
+    window.addEventListener('workspace-save-request', resetBulkResults)
+    return () => window.removeEventListener('workspace-save-request', resetBulkResults)
+  }, [])
+  const appendBulkResults = (results: BulkDueDateResult[]) => {
+    if (!results.length) return
+    setBulkResults(current => [...current, ...results])
+    setBulkResultsOpen(true)
+    setBulkResultsError('')
+  }
+  // [BULK-RESULTS] END parent-results-state
   if (loading) return <div className="card empty sap-tab-loading" role="status" aria-live="polite"><span className="sap-loading-dots" aria-hidden="true"><i /><i /><i /></span><span>Loading billing due dates from SAP...</span></div>
   if (error) return <div className="card work-package-load-error">{error}</div>
   const contracts = data?.contracts || []
@@ -1924,7 +1945,9 @@ function BillingDueDates({ projectId, projectCurrency, active, editing }: { proj
     const valid = bulkRows.filter(row => row.draft)
     if (!valid.length) return
     const drafts: Record<string, DueDateDraft[]> = {}
-    valid.forEach(row => { drafts[row.contractId] = [...(drafts[row.contractId] || []), row.draft as DueDateDraft] })
+    // [BULK-RESULTS] START preserve-excel-row
+    valid.forEach(row => { drafts[row.contractId] = [...(drafts[row.contractId] || []), { ...(row.draft as DueDateDraft), excelRow: row.excelRow }] })
+    // [BULK-RESULTS] END preserve-excel-row
     setContractTypeFilter('')
     window.dispatchEvent(new Event('billing-request-edit'))
     setIncoming({ batch: Date.now(), drafts })
@@ -1941,6 +1964,24 @@ function BillingDueDates({ projectId, projectCurrency, active, editing }: { proj
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...templateRows]); sheet['!cols'] = [18, 22, 20, 34, 18, 18, 28, 16, 12, 18, 18].map(wch => ({ wch }))
     const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, 'Billing Due Dates'); XLSX.writeFile(book, `${contractTypeFilter || 'all'}-billing-due-dates-template.xlsx`)
   }
+  // [BULK-RESULTS] START results-export
+  const downloadBulkResults = () => {
+    try {
+      const headers = ['Contract Line ID', 'Contract Type', 'Work Package ID', 'Work Package Name', 'Billing Due Date', 'Item Usage', 'Note', 'Amount', 'Currency', 'Service Start', 'Service End', 'Excel Row', 'Status', 'Message']
+      const rows = bulkResults.map(result => [result.contractLine, result.contractType, result.workPackageId, result.workPackageName, result.dueDate, result.usage, result.note, result.amount, result.currency, result.serviceStart, result.serviceEnd, result.excelRow, result.status, result.message])
+      const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows])
+      sheet['!cols'] = [18, 22, 20, 34, 18, 18, 28, 16, 12, 18, 18, 12, 16, 48].map(wch => ({ wch }))
+      const book = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(book, sheet, 'Billing Due Date Results')
+      XLSX.writeFile(book, 'Billing_Due_Dates_Upload_Results.xlsx')
+      setBulkResultsError('')
+    } catch (reason) {
+      setBulkResultsError(reason instanceof Error ? reason.message : 'Unable to create the billing due date results workbook.')
+    }
+  }
+  const visibleBulkResults = bulkResultFilter === 'All' ? bulkResults : bulkResults.filter(result => result.status === bulkResultFilter)
+  const bulkResultCount = (status: BulkDueDateStatus) => bulkResults.filter(result => result.status === status).length
+  // [BULK-RESULTS] END results-export
   // CHANGE-4 + CHANGE-5: Bulk Upload button (left of Select) + upload modal with preview
   return (
     <div className="billing-due-date-view">
@@ -1983,16 +2024,48 @@ function BillingDueDates({ projectId, projectCurrency, active, editing }: { proj
           </div>
         </div>
       </div>}
-      {filteredContracts.length ? filteredContracts.map((contract, index) => <BillingContractDueDates key={contract.id} projectId={projectId} contract={contract} index={index} projectCurrency={projectCurrency} active={active} editing={editing} incoming={incoming} />) : <div className="card empty">No billing sections match the selected contract type.</div>}
+      {/* [BULK-RESULTS] START results-view */}
+      {bulkResultsOpen && <div className="work-package-modal-backdrop bulk-due-results-backdrop" role="presentation">
+        <div className="work-package-modal bulk-work-package-modal bulk-due-results-modal has-preview" role="dialog" aria-modal="true" aria-labelledby="bulk-due-results-title" onMouseDown={event => event.stopPropagation()}>
+          <div className="work-package-modal-header">
+            <div><p className="work-package-step">Billing due dates</p><h2 id="bulk-due-results-title">Bulk upload results</h2></div>
+            <button type="button" className="text-button" onClick={() => setBulkResultsOpen(false)}>Close</button>
+          </div>
+          <div className="bulk-due-result-counts">
+            {(['Success', 'Failed', 'Unknown', 'Not attempted'] as BulkDueDateStatus[]).map(status => <div className={`bulk-due-result-count ${status.toLowerCase().replace(/\s+/g, '-')}`} key={status}><strong>{bulkResultCount(status)}</strong><span>{status}</span></div>)}
+            <div className="bulk-due-result-count total"><strong>{bulkResults.length}</strong><span>Total</span></div>
+          </div>
+          <div className="bulk-due-result-toolbar">
+            <div className="bulk-due-result-filters" role="group" aria-label="Filter results by status">
+              {(['All', 'Success', 'Failed', 'Unknown', 'Not attempted'] as const).map(status => <button type="button" className={bulkResultFilter === status ? 'active' : ''} aria-pressed={bulkResultFilter === status} key={status} onClick={() => setBulkResultFilter(status)}>{status}</button>)}
+            </div>
+            <button type="button" className="secondary" onClick={downloadBulkResults}>Download results</button>
+          </div>
+          {bulkResultsError && <p className="billing-action-feedback" role="alert">{bulkResultsError}</p>}
+          <div className="bulk-preview-table bulk-due-results-table"><table>
+            <thead><tr><th>Excel Row</th><th>Contract Line</th><th>Due Date</th><th>Status</th><th>SAP message</th></tr></thead>
+            <tbody>{visibleBulkResults.map((result, index) => <tr key={`${result.excelRow}-${result.contractLine}-${index}`}><td>{result.excelRow}</td><td>{result.contractLine}</td><td>{result.dueDate || '—'}</td><td className={`bulk-due-result-status ${result.status.toLowerCase().replace(/\s+/g, '-')}`}>{result.status}</td><td>{result.message || '—'}</td></tr>)}</tbody>
+          </table></div>
+          <div className="form-actions"><button type="button" className="secondary" onClick={() => setBulkResultsOpen(false)}>Close</button></div>
+        </div>
+      </div>}
+      {/* [BULK-RESULTS] END results-view */}
+      {/* [BULK-RESULTS] START results-callback-wire */}
+      {filteredContracts.length ? filteredContracts.map((contract, index) => <BillingContractDueDates key={contract.id} projectId={projectId} contract={contract} index={index} projectCurrency={projectCurrency} active={active} editing={editing} incoming={incoming} onBulkResults={appendBulkResults} />) : <div className="card empty">No billing sections match the selected contract type.</div>}
+      {/* [BULK-RESULTS] END results-callback-wire */}
     </div>
   )
 }
 
-type DueDateDraft = { billingType: CreateBillingPlanRequest['billingType']; date: string; itemUsage: string; note: string; amount: string; serviceStart: string; serviceEnd: string; workPackageId?: string; currency?: string }
+// [BULK-RESULTS] START excel-row-draft
+type DueDateDraft = { billingType: CreateBillingPlanRequest['billingType']; date: string; itemUsage: string; note: string; amount: string; serviceStart: string; serviceEnd: string; workPackageId?: string; currency?: string; excelRow?: number }
+// [BULK-RESULTS] END excel-row-draft
 const emptyDueDateDraft = (): DueDateDraft => ({ billingType: 'fixed', date: '', itemUsage: '', note: '', amount: '', serviceStart: '', serviceEnd: '' })
 
 // CHANGE-6a: added `incoming` prop (bulk-uploaded drafts coming from BillingDueDates)
-function BillingContractDueDates({ projectId, contract, index, projectCurrency, active = true, editing = false, incoming = null }: { projectId: string; contract: BillingContract; index: number; projectCurrency: string; active?: boolean; editing?: boolean; incoming?: BulkDueDateBatch | null }) {
+// [BULK-RESULTS] START section-results-prop
+function BillingContractDueDates({ projectId, contract, index, projectCurrency, active = true, editing = false, incoming = null, onBulkResults = () => undefined }: { projectId: string; contract: BillingContract; index: number; projectCurrency: string; active?: boolean; editing?: boolean; incoming?: BulkDueDateBatch | null; onBulkResults?: (results: BulkDueDateResult[]) => void }) {
+// [BULK-RESULTS] END section-results-prop
   type DueDateRow = typeof contract.dueDates[number] & { currency: string; draftId?: string; billingType: 'fixed' | 'timeAndMaterials' | 'periodic' | 'usageBased'; processingError?: string }
   const [rows, setRows] = useState<DueDateRow[]>(() => contract.dueDates.map(item => ({ ...item, currency: projectCurrency, draftId: undefined as string | undefined, billingType: 'fixed' })))
   const [savedRows, setSavedRows] = useState<DueDateRow[]>(() => contract.dueDates.map(item => ({ ...item, currency: projectCurrency, draftId: undefined as string | undefined, billingType: 'fixed' })))
@@ -2089,6 +2162,7 @@ function BillingContractDueDates({ projectId, contract, index, projectCurrency, 
         }
         let nextRows: typeof rows = rows
         if (pendingDueDates.length) {
+          // [BULK-RESULTS] START carry-row-through-batch
           const batchPlans = pendingDueDates.map(pending => {
             const row = rows.find(item => item.draftId === pending.id)
             const draft = row ? {
@@ -2101,11 +2175,38 @@ function BillingContractDueDates({ projectId, contract, index, projectCurrency, 
               serviceEnd: dateInputValue(row.serviceEnd || ''),
               currency: row.currency,
             } : pending.draft
-            return { pending, payload: payloadFor(draft) }
+            return { pending, draft, payload: payloadFor(draft) }
           })
+          // [BULK-RESULTS] END carry-row-through-batch
           setFeedback(`Sending ${batchPlans.length} billing due date(s) to SAP in batches...`)
           const response = await projectService.createBillingPlansBatch({ projectId, plans: batchPlans.map(item => item.payload) })
-          const resultsById = new Map(batchPlans.map(({ pending }, index) => [pending.id, response.results[index] || { status: 'unknown' as const, reason: 'SAP did not return a result for this billing due date. Verify in SAP before retrying.' }]))
+          // [BULK-RESULTS] START capture-batch-results
+          const resultForIndex = (index: number) => response.results[index] || { status: 'unknown' as const, reason: 'SAP did not return a result for this billing due date. Verify in SAP before retrying.' }
+          onBulkResults(batchPlans.flatMap(({ draft }, index) => {
+            if (draft.excelRow == null) return []
+            const outcome = resultForIndex(index)
+            const status: BulkDueDateStatus = outcome.status === 'success' ? 'Success' : outcome.status === 'failed' ? 'Failed' : outcome.status === 'notAttempted' ? 'Not attempted' : 'Unknown'
+            const message = status === 'Success' ? 'Already created in SAP - do not re-upload' : status === 'Unknown' ? 'Verify in SAP before retrying' : outcome.reason || status
+            const resolvedWorkPackageId = draft.workPackageId || contract.workPackages[0]?.id || ''
+            return [{
+              excelRow: draft.excelRow,
+              contractLine: contract.id,
+              contractType: contract.contractType,
+              dueDate: draft.date,
+              usage: itemUsageOptions.find(option => option.value === draft.itemUsage)?.label || draft.itemUsage,
+              amount: draft.amount || '',
+              currency: draft.currency || contract.currency || projectCurrency,
+              status,
+              message,
+              workPackageId: resolvedWorkPackageId,
+              workPackageName: contract.workPackages.find(item => item.id === resolvedWorkPackageId)?.name || '',
+              note: draft.note,
+              serviceStart: draft.serviceStart,
+              serviceEnd: draft.serviceEnd,
+            }]
+          }))
+          // [BULK-RESULTS] END capture-batch-results
+          const resultsById = new Map(batchPlans.map(({ pending }, index) => [pending.id, resultForIndex(index)]))
           const successfulIds = new Set([...resultsById].filter(([, result]) => result.status === 'success').map(([id]) => id))
           const successfulRows = rows.flatMap(row => {
             const pendingId = row.draftId
