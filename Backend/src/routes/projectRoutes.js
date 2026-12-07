@@ -20,6 +20,7 @@ import {
 	updateProjectBillingPlan,
 	deleteProjectBillingItemRequest,
 	getProjectBillingDetails,
+	createProjectBillingPlansBatch,
 	getProjectWorkforce,
 	getProjectWorkspaceDetails,
 	getRecentProjectList,
@@ -75,7 +76,7 @@ export async function routeRequest(request, response) {
 	if (request.method === 'GET' && pathname === '/api/projects/workspace') {
 		return getProjectWorkspaceDetails(requestUrl, response, send)
 	}
-
+// GET /API/PROJECTS/BILLING -- added line -----//
 	if (request.method === 'GET' && pathname === '/api/projects/billing') {
 		return getProjectBillingDetails(requestUrl, response, send)
 	}
@@ -115,6 +116,9 @@ export async function routeRequest(request, response) {
 	if (request.method === 'POST' && pathname === '/api/work-packages') {
 		return createProjectWorkPackage(request, response, send)
 	}
+
+// WORK PACKAGE BULK SUBMISSION -- added line -----//
+
 	if (request.method === 'POST' && pathname === '/api/work-packages/batch') {
 		return createProjectWorkPackagesBatch(request, response, send)
 	}
@@ -130,6 +134,8 @@ export async function routeRequest(request, response) {
 	if (request.method === 'POST' && pathname === '/api/demands') {
 		return createWorkPackageDemand(request, response, send)
 	}
+
+// DEMAND BULK UPLOAD -- added line
 	if (request.method === 'POST' && pathname === '/api/demands/batch') {
 		return createWorkPackageDemandsBatch(request, response, send)
 	}
@@ -164,6 +170,9 @@ export async function routeRequest(request, response) {
 
 	if (request.method === 'POST' && pathname === '/api/billing-plans') {
 		return createProjectBillingPlan(request, response, send)
+	}
+	if (request.method === 'POST' && pathname === '/api/billing-plans/batch') {
+		return createProjectBillingPlansBatch(request, response, send)
 	}
 	if (request.method === 'PATCH' && pathname === '/api/billing-plans') {
 		return updateProjectBillingPlan(request, response, send)

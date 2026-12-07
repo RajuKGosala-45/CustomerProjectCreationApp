@@ -508,6 +508,7 @@ export async function createWorkPackage(payload) {
 	}
 }
 
+// WORK PACKAGE BULK SUBMISSION -- added line -----//
 export async function createWorkPackagesBatch(payload) {
 	const projectId = String(payload?.projectId || '').trim()
 	const rows = Array.isArray(payload?.workPackages) ? payload.workPackages : []
@@ -697,6 +698,7 @@ export async function createDemand(payload) {
 	return { status: 'success', message: 'Demand created successfully in SAP.' }
 }
 
+// DEMAND BULK SUBMISSION -- added line -----//
 export async function createDemandsBatch(payload) {
 	const projectId = String(payload?.projectId || '').trim()
 	const rows = Array.isArray(payload?.demands) ? payload.demands : []
@@ -852,6 +854,142 @@ function toSapDateTime(value) {
 	return text && !text.includes('T') ? `${text}T00:00:00` : text
 }
 
+function buildBillingPlanItem(payload, config) {
+	const billingDate = String(payload.billingPlanBillingDate || new Date().toISOString().slice(0, 10)).slice(0, 10)
+	const plan = {
+		BillingPlanBillingDate: toProjectDate(billingDate),
+		BillingPlanItemDescription: String(payload.billingPlanItemDescription || ''),
+		BillingPlanItemUsage: normalizeBillingPlanItemUsage(payload.billingPlanItemUsage),
+	}
+	if (config.hasPlanAmount) {
+		plan.BillingPlanAmount = String(payload.billingPlanAmount)
+		plan.TransactionCurrency = payload.transactionCurrency || 'INR'
+	}
+	if (payload.billingType === 'periodic') {
+		plan.BillingPlanServiceStartDate = toProjectDate(payload.billingPlanServiceStartDate || `${billingDate.slice(0, 7)}-01`)
+		plan.BillingPlanServiceEndDate = toProjectDate(payload.billingPlanServiceEndDate || billingDate)
+		if (!config.hasPlanAmount) plan.TransactionCurrency = payload.transactionCurrency || 'INR'
+	}
+	return plan
+}
+
+function isValidBillingDate(value) {
+	const text = String(value || '').trim()
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+	const parsed = new Date(`${text}T00:00:00Z`)
+	return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text
+}
+
+function parseBillingAmount(value) {
+	const text = String(value ?? '').trim().replace(/,/g, '')
+	if (!text) return null
+	const amount = Number(text)
+	return Number.isFinite(amount) ? amount : null
+}
+
+function billingTypeForContractType(contractType) {
+	const text = String(contractType || '').toLowerCase()
+	if (text.includes('time') || text.includes('t&m') || text.includes('expense')) return 'timeAndMaterials'
+	if (text.includes('period')) return 'periodic'
+	if (text.includes('usage')) return 'usageBased'
+	if (text.includes('fixed')) return 'fixed'
+	return ''
+}
+
+function billingPlanAmountSumError(total, itemAmount, currency) {
+	const tolerance = Number.EPSILON * Math.max(1, Math.abs(total), Math.abs(itemAmount)) * 4
+	if (total <= itemAmount + tolerance) return ''
+	return `Sum of billing plan item amounts (${total.toFixed(2)} ${currency}) is higher than item amount (${itemAmount.toFixed(2)} ${currency}).`
+}
+
+export async function createBillingPlansBatch(payload) {
+	const projectId = String(payload?.projectId || '').trim()
+	const rows = Array.isArray(payload?.plans) ? payload.plans : []
+	if (!projectId || !rows.length) throw new Error('Project ID and billing plan rows are required.')
+	if (rows.length > 2000) throw new Error('Upload up to 2,000 billing due dates at a time.')
+
+	const billing = await getProjectBilling(projectId)
+	const prepared = rows.map((row, index) => {
+		const rowNumber = index + 1
+		const billingType = String(row?.billingType || '').trim()
+		const config = BILLING_TYPE_CONFIG[billingType]
+		if (!config?.hasPlan) throw new Error(`Row ${rowNumber}: choose a valid billing type.`)
+		const salesOrderId = String(row?.salesOrderId || '').trim()
+		const salesOrderItem = String(row?.salesOrderItem || '').trim()
+		const workPackageId = String(row?.workPackageId || '').trim()
+		if (!salesOrderId || !salesOrderItem || !workPackageId) throw new Error(`Row ${rowNumber}: sales order, contract line, and work package are required.`)
+		const contract = billing.contracts.find(item => item.salesOrderId === salesOrderId && item.id === salesOrderItem)
+		if (!contract) throw new Error(`Row ${rowNumber}: contract line ${salesOrderItem} was not found on sales order ${salesOrderId} for this project.`)
+		if (billingTypeForContractType(contract.contractType) !== billingType) throw new Error(`Row ${rowNumber}: billing type does not match contract line ${salesOrderItem}.`)
+		if (!contract.workPackages.some(item => item.id === workPackageId)) throw new Error(`Row ${rowNumber}: work package ${workPackageId} is not assigned to contract line ${salesOrderItem}.`)
+
+		const currency = String(row?.transactionCurrency || '').trim().toUpperCase()
+		const contractCurrency = String(contract.currency || billing.currency || 'INR').trim().toUpperCase()
+		if (currency && currency !== contractCurrency) throw new Error(`Row ${rowNumber}: currency ${currency} does not match contract currency ${contractCurrency}.`)
+		const billingDate = String(row?.billingPlanBillingDate || '').trim()
+		if (!isValidBillingDate(billingDate)) throw new Error(`Row ${rowNumber}: enter a valid Billing Due Date (YYYY-MM-DD).`)
+
+		const itemUsage = normalizeBillingPlanItemUsage(row?.billingPlanItemUsage)
+		const allowedUsage = { fixed: ['', '4'], timeAndMaterials: ['', '1', '4'], periodic: ['', '3'], usageBased: [''] }
+		if (!allowedUsage[billingType].includes(itemUsage)) throw new Error(`Row ${rowNumber}: item usage is not allowed for ${billingType}.`)
+		const amount = parseBillingAmount(row?.billingPlanAmount)
+		if (config.hasPlanAmount && (amount === null || amount < 0)) throw new Error(`Row ${rowNumber}: amount must be a number greater than or equal to zero.`)
+
+		const serviceStart = String(row?.billingPlanServiceStartDate || '').trim()
+		const serviceEnd = String(row?.billingPlanServiceEndDate || '').trim()
+		if (billingType === 'periodic') {
+			if ((serviceStart && !isValidBillingDate(serviceStart)) || (serviceEnd && !isValidBillingDate(serviceEnd))) throw new Error(`Row ${rowNumber}: Service Start and Service End must be valid dates.`)
+			if (serviceStart && serviceEnd && serviceEnd < serviceStart) throw new Error(`Row ${rowNumber}: Service End cannot be before Service Start.`)
+		}
+
+		const plan = buildBillingPlanItem({
+			...row,
+			billingPlanBillingDate: billingDate,
+			billingPlanItemUsage: itemUsage,
+			transactionCurrency: contractCurrency,
+		}, config)
+		return { rowNumber, contract, billingType, amount, sapPayload: { CustomerProject: projectId, SalesOrderItem: salesOrderItem, ...plan } }
+	})
+
+	const plansByContract = new Map()
+	for (const item of prepared) {
+		if (!BILLING_TYPE_CONFIG[item.billingType].hasPlanAmount) continue
+		const key = `${item.contract.salesOrderId}\u0000${item.contract.id}`
+		plansByContract.set(key, [...(plansByContract.get(key) || []), item])
+	}
+	for (const items of plansByContract.values()) {
+		const contract = items[0].contract
+		const itemAmount = parseBillingAmount(contract.amountToBill)
+		if (itemAmount === null) continue
+		const existingTotal = contract.dueDates.reduce((sum, item) => sum + (parseBillingAmount(item.amount) ?? 0), 0)
+		const addedTotal = items.reduce((sum, item) => sum + (item.amount ?? 0), 0)
+		const error = billingPlanAmountSumError(existingTotal + addedTotal, itemAmount, contract.currency || billing.currency || 'INR')
+		if (error) throw new Error(`Row ${items[0].rowNumber}: ${error}`)
+	}
+
+	const results = new Array(prepared.length)
+	const batchSize = 50
+	for (let offset = 0; offset < prepared.length; offset += batchSize) {
+		const batch = prepared.slice(offset, offset + batchSize)
+		try {
+			const outcomes = await sapProjectIntegration.createCustomerProjectBillingPlanItemsBatch(batch.map(item => item.sapPayload))
+			batch.forEach((item, index) => {
+				results[offset + index] = outcomes[index] || { status: 'unknown', reason: 'SAP did not return a result for this billing due date; verify in SAP before retrying.' }
+			})
+			if (outcomes.some(outcome => outcome?.status === 'unknown')) {
+				for (let index = offset + batch.length; index < prepared.length; index += 1) results[index] = { status: 'notAttempted', reason: 'This row was not sent because the previous SAP batch could not be verified.' }
+				break
+			}
+		} catch (error) {
+			batch.forEach((_item, index) => { results[offset + index] = { status: 'unknown', reason: error?.message || 'SAP did not return a result for this batch; verify in SAP before retrying.' } })
+			for (let index = offset + batch.length; index < prepared.length; index += 1) results[index] = { status: 'notAttempted', reason: 'This row was not sent because the previous SAP batch could not be verified.' }
+			break
+		}
+	}
+	return results
+}
+
+// BILLING DUE DATE / PLAN CREATION -- added line -----//
 export async function createBillingPlan(payload) {
 	const config = BILLING_TYPE_CONFIG[payload.billingType]
 	if (!config) throw new Error('Select a valid billing type.')
@@ -872,25 +1010,7 @@ export async function createBillingPlan(payload) {
 	}
 
 	if (config.hasPlan) {
-		const billingDate = String(payload.billingPlanBillingDate || new Date().toISOString().slice(0, 10)).slice(0, 10)
-		const plan = {
-			BillingPlanBillingDate: toProjectDate(billingDate),
-			BillingPlanItemDescription: payload.billingPlanItemDescription || '',
-			BillingPlanItemUsage: normalizeBillingPlanItemUsage(payload.billingPlanItemUsage),
-		}
-		if (config.hasPlanAmount) {
-			plan.BillingPlanAmount = String(payload.billingPlanAmount)
-			plan.TransactionCurrency = payload.transactionCurrency || 'INR'
-		}
-		if (payload.billingType === 'periodic') {
-			const serviceStartDate = toProjectDate(payload.billingPlanServiceStartDate || `${billingDate.slice(0, 7)}-01`)
-			const serviceEndDate = toProjectDate(payload.billingPlanServiceEndDate || billingDate)
-			plan.BillingPlanServiceStartDate = serviceStartDate
-			plan.BillingPlanServiceEndDate = serviceEndDate
-			if (!config.hasPlanAmount) {
-				plan.TransactionCurrency = payload.transactionCurrency || 'INR'
-			}
-		}
+		const plan = buildBillingPlanItem(payload, config)
 		console.log('[DEBUG] Billing plan payload:', JSON.stringify(plan, null, 2))
 		item.to_CustProjSOIBillgPlnItm = [plan]
 	}

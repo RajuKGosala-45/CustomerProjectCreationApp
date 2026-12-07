@@ -27,9 +27,12 @@ Approval calls additionally send `X-User-Id`, `X-User-Email`, and `X-User-Name`.
 | `POST /api/projects` | Customer/Internal project creation | `{project,responsibilities}` (field lists below) | Creates SAP project, then responsibility roles; can return `partial` if project succeeds but role writes fail |
 | `POST /api/projects/:projectId/responsibilities/retry` | Retry failed responsibility roles after partial creation | `{responsibilities:[{projectRoleId,businessPartnerId,businessPartnerName?}]}` | Re-attempt role creation, at most 7 roles |
 | `POST /api/work-packages` | Workspace > Budget > create work package; bulk upload uses same route per row | `{projectId,type,workPackageName,description,startDate,endDate,unitId?,unitQuantity?}` | Generates ID and writes work package to SAP |
+| `POST /api/work-packages/batch` | Workspace > Budget > Workpackages Bulk Upload | `{projectId,workPackages:[...]}` (up to 2,000 rows) | Validates rows, submits SAP OData `$batch` requests in chunks of 50, returns per-row results |
 | `POST /api/demands` | Work Package Detail > Team, Additional Resource, Expense forms and bulk upload | Common and type-specific demand fields below | Creates one SAP demand |
+| `POST /api/demands/batch` | Workspace > Budget > Demand Set Bulk Upload | `{projectId,demands:[...]}` (up to 2,000 rows) | Validates rows, submits SAP OData `$batch` requests in chunks of 50, returns per-row results |
 | `PATCH /api/projects/:projectId/stage` | Stage update service exists; no screen call found | `{projectStage:"P002"}` | Updates SAP stage |
 | `POST /api/billing-plans` | Workspace Billing / Billing Due Dates create and bulk upload | Billing request fields below | Creates customer project sales order item and, for relevant types, billing plan item |
+| `POST /api/billing-plans/batch` | Workspace > Billing Due Dates bulk upload and staged due-date saves | `{projectId,plans:[...]}` (up to 2,000 rows) | Validates contract, work package, currency, dates, usage and item amount; submits SAP OData `$batch` requests in chunks of 50 and returns per-row outcomes |
 | `GET /api/approvals` | Approval Inbox | User headers | Projects and approval state assigned to current user |
 | `GET /api/approvals/:projectId` | Workspace approval status/detail | User headers | Workspace and current-user workflow; 403 if actor is not an approver |
 | `POST /api/approvals/:projectId` | Approve/reject action | User headers and `{action:"approve"|"reject",comment?}` | Updates in-memory workflow and returns workflow; later levels wait for earlier approvals |
@@ -52,7 +55,9 @@ SAP write mapping: all demand types send `ProjectID`, `WorkPackageID`, `WorkPack
 
 `POST /api/billing-plans` accepts `projectId`, `billingType` (`fixed`, `timeAndMaterials`, `periodic`, `usageBased`), `workPackageId`, `customerPurchaseOrderDate`, `paymentMethod`, `expectedNetAmount`, `transactionCurrency`, `salesOrderItem`, `underlyingPurchaseOrderItem`, `salesOrderItemText`, and optional `billingPlanBillingDate`, `billingPlanAmount`, `billingPlanItemDescription`, `billingPlanItemUsage`, `billingPlanServiceStartDate`, `billingPlanServiceEndDate`.
 
-The server maps billing type to SAP item categories/materials: fixed `PS01/P001`, T&M `PS02/P002`, periodic `PS06/P003`, usage `PS07/P002`. It links the work package. Billing plan child items are written for fixed, periodic, and usage; T&M has no plan item. Periodic adds service start/end; usage omits plan amount.
+`POST /api/billing-plans/batch` accepts the same plan fields in a `plans` array. Before posting, the server verifies that each sales order item belongs to the project, the work package is assigned to that line, the currency/type/date/usage/amount are valid, and existing plus incoming Fixed Price or Periodic Service amounts do not exceed the item amount. The SAP integration sends independent billing-plan creates in `$batch` changesets of at most 50 and returns `success`, `failed`, `unknown`, or `notAttempted` per row. Unknown results must be verified in SAP before retrying.
+
+The server maps billing type to SAP item categories/materials: fixed `PS01/P001`, T&M `PS02/P002`, periodic `PS06/P003`, usage `PS07/P002`. Billing plan child items are written for all four types; T&M and usage omit plan amounts. Periodic adds service start/end (defaulting missing values to the first of the month and billing date).
 
 ## 3. Screen logic and field data flow
 
@@ -119,7 +124,7 @@ The server maps billing type to SAP item categories/materials: fixed `PS01/P001`
 ### Workspace — Billing and Billing Due Dates
 
 - Billing tab calls `GET /billing?projectId=` and maps sales-order items to contracts. It displays contract/item fields, linked work packages, amounts, currency, status, and child billing plan dates.
-- Create billing/due-date forms and Excel upload construct the billing request described above and call `POST /billing-plans`. Bulk calls are sequential; due-date bulk upload appends rows locally on success.
+- Billing Due Dates Excel upload validates the `Billing Due Dates` sheet, maps Contract Line ID to the existing sales-order item, validates the selected linked Work Package ID and currency, and stages rows in the edit session. Save submits pending rows through `POST /api/billing-plans/batch`; the backend revalidates against current SAP billing data and sends SAP `$batch` requests in chunks of 50. Per-row success/failure/unknown status is reflected in the due-date table. Other single billing-item creation continues to use `POST /api/billing-plans`.
 - Billing table edits/copy/column settings are local UI state. There is no billing update/delete endpoint. Some displayed contract fields are SAP-derived; local form drafts may not round-trip as edits to existing SAP contracts.
 
 ### Approval Inbox and approval mode
